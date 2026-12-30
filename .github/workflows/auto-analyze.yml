@@ -20,16 +20,19 @@ jobs:
         with:
           python-version: '3.11'
       
-      - name: 分析を実行
-        id: analysis
+      - name: 分析を実行してコメント投稿
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           python3 << 'PYTHON'
           import re
           import os
+          import subprocess
           
           # ファイルを読込
           if not os.path.exists('test_data.txt'):
-              print("FILE_NOT_FOUND")
+              print("❌ ファイルが見つかりませんでした")
               exit(1)
           
           with open('test_data.txt', 'r', encoding='utf-8') as f:
@@ -45,7 +48,7 @@ jobs:
                   sales_data[month] = amount
           
           if not sales_data:
-              print("NO_DATA")
+              print("❌ データが見つかりませんでした")
               exit(1)
           
           amounts = list(sales_data.values())
@@ -62,51 +65,39 @@ jobs:
                   growth_data.append((month, growth))
               prev_amount = amount
           
-          # 結果を表示
-          print("## 📊 分析結果")
-          print()
-          print("### ✅ 月別売上一覧")
-          print("| 月 | 売上 |")
-          print("|---|---|")
+          # 結果を整形
+          comment = "## 📊 分析結果\n\n"
+          comment += "### ✅ 月別売上一覧\n"
+          comment += "| 月 | 売上 |\n"
+          comment += "|---|---|\n"
           for month, amount in sales_data.items():
-              print(f"| {month} | ¥{amount:,} |")
+              comment += f"| {month} | ¥{amount:,} |\n"
           
-          print()
-          print("### 📈 統計情報")
-          print(f"- **平均売上**: ¥{average:,.0f}")
-          print(f"- **最高月**: {max_month} (¥{sales_data[max_month]:,})")
-          print(f"- **最低月**: {min_month} (¥{sales_data[min_month]:,})")
-          print(f"- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}")
+          comment += "\n### 📈 統計情報\n"
+          comment += f"- **平均売上**: ¥{average:,.0f}\n"
+          comment += f"- **最高月**: {max_month} (¥{sales_data[max_month]:,})\n"
+          comment += f"- **最低月**: {min_month} (¥{sales_data[min_month]:,})\n"
+          comment += f"- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}\n"
           
-          print()
-          print("### 📊 成長傾向")
+          comment += "\n### 📊 成長傾向\n"
           for month, growth in growth_data:
               trend = "📈 上昇" if growth > 0 else "📉 下落"
-              print(f"- {month}: {growth:+.1f}% {trend}")
+              comment += f"- {month}: {growth:+.1f}% {trend}\n"
           
-          print()
-          print("---")
-          print("⚡ *GitHub Actions による自動分析*")
+          comment += "\n---\n"
+          comment += "⚡ *GitHub Actions による自動分析*\n"
+          
+          # コメントを投稿
+          issue_number = os.getenv('ISSUE_NUMBER')
+          result = subprocess.run(
+              ['gh', 'issue', 'comment', issue_number, '--body', comment],
+              capture_output=True,
+              text=True
+          )
+          
+          if result.returncode == 0:
+              print("✅ コメント投稿完了")
+          else:
+              print(f"❌ エラー: {result.stderr}")
+              exit(1)
           PYTHON
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      
-      - name: コメントを投稿
-        if: success()
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const output = `${{ steps.analysis.outputs.stdout }}`;
-            if (output && !output.includes('FILE_NOT_FOUND')) {
-              try {
-                await github.rest.issues.createComment({
-                  issue_number: context.issue.number,
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  body: output
-                });
-              } catch (err) {
-                console.log('コメント投稿エラー: ' + err);
-              }
-            }
