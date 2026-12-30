@@ -1,0 +1,130 @@
+name: 📊 自動分析
+
+on:
+  issues:
+    types: [opened, edited]
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v3
+      
+      - name: Python をセットアップ
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: 分析スクリプトを実行
+        id: analyze
+        run: |
+          python3 << 'PYTHON'
+          import re
+          import os
+          
+          # キーワード検出
+          issue_body = """${{ github.event.issue.body }}"""
+          
+          # 分析対象ファイルを決定
+          if 'test_data' in issue_body or '分析' in issue_body:
+              files_to_analyze = ['test_data.txt']
+          else:
+              files_to_analyze = []
+          
+          if not files_to_analyze:
+              print("❌ 分析対象ファイルが見つかりませんでした")
+              exit(1)
+          
+          results = []
+          
+          for filepath in files_to_analyze:
+              if not os.path.exists(filepath):
+                  results.append(f"❌ ファイルが見つかりません: {filepath}")
+                  continue
+              
+              with open(filepath, 'r', encoding='utf-8') as f:
+                  content = f.read()
+              
+              # 売上データを抽出
+              sales_data = {}
+              for line in content.split('\n'):
+                  match = re.search(r'(\d月):\s*([\d,]+)円', line)
+                  if match:
+                      month = match.group(1)
+                      amount = int(match.group(2).replace(',', ''))
+                      sales_data[month] = amount
+              
+              if sales_data:
+                  amounts = list(sales_data.values())
+                  average = sum(amounts) / len(amounts)
+                  max_month = max(sales_data, key=sales_data.get)
+                  min_month = min(sales_data, key=sales_data.get)
+                  
+                  # 成長率計算
+                  growth_data = []
+                  prev_amount = None
+                  for month, amount in sales_data.items():
+                      if prev_amount:
+                          growth = ((amount - prev_amount) / prev_amount) * 100
+                          growth_data.append((month, growth))
+                      prev_amount = amount
+                  
+                  # コメント本文
+                  comment = f"""## 📊 分析結果
+
+### ✅ 月別売上一覧
+| 月 | 売上 |
+|---|---|
+"""
+                  
+                  for month, amount in sales_data.items():
+                      comment += f"| {month} | ¥{amount:,} |\n"
+                  
+                  comment += f"""
+### 📈 統計情報
+- **平均売上**: ¥{average:,.0f}
+- **最高月**: {max_month} (¥{sales_data[max_month]:,})
+- **最低月**: {min_month} (¥{sales_data[min_month]:,})
+- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}
+
+### 📊 成長傾向
+"""
+                  
+                  for month, growth in growth_data:
+                      trend = "📈 上昇" if growth > 0 else "📉 下落"
+                      comment += f"- {month}: {growth:+.1f}% {trend}\n"
+                  
+                  comment += """
+---
+⚡ *GitHub Actions による自動分析*
+*実行時刻: ${{ github.event.issue.created_at }}*
+"""
+                  
+                  results.append(comment)
+          
+          # 結果を出力
+          if results:
+              print("ANALYSIS_RESULT<<EOF")
+              print(results[0])
+              print("EOF")
+          PYTHON
+        env:
+          ANALYSIS_RESULT: ${{ steps.analyze.outputs.result }}
+      
+      - name: コメントを投稿
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const analysisResult = `${{ steps.analyze.outputs.result }}`.trim();
+            
+            if (analysisResult && analysisResult !== '❌') {
+              github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: analysisResult
+              });
+            }
