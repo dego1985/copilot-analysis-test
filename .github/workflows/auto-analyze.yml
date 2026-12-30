@@ -7,6 +7,9 @@ on:
 jobs:
   analyze:
     runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
     
     steps:
       - name: リポジトリをチェックアウト
@@ -18,18 +21,19 @@ jobs:
           python-version: '3.11'
       
       - name: 分析を実行
+        id: analysis
         run: |
-          python3 > analysis_output.txt << 'PYTHON'
+          python3 << 'PYTHON'
           import re
-          import json
+          import os
           
           # ファイルを読込
-          try:
-              with open('test_data.txt', 'r', encoding='utf-8') as f:
-                  content = f.read()
-          except FileNotFoundError:
-              print("❌ ファイルが見つかりませんでした")
+          if not os.path.exists('test_data.txt'):
+              print("FILE_NOT_FOUND")
               exit(1)
+          
+          with open('test_data.txt', 'r', encoding='utf-8') as f:
+              content = f.read()
           
           # 売上データを抽出
           sales_data = {}
@@ -41,7 +45,7 @@ jobs:
                   sales_data[month] = amount
           
           if not sales_data:
-              print("❌ データが見つかりませんでした")
+              print("NO_DATA")
               exit(1)
           
           amounts = list(sales_data.values())
@@ -58,7 +62,7 @@ jobs:
                   growth_data.append((month, growth))
               prev_amount = amount
           
-          # 結果を整形
+          # 結果を表示
           print("## 📊 分析結果")
           print()
           print("### ✅ 月別売上一覧")
@@ -84,19 +88,25 @@ jobs:
           print("---")
           print("⚡ *GitHub Actions による自動分析*")
           PYTHON
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
       - name: コメントを投稿
-        uses: actions/github-script@v6
+        if: success()
+        uses: actions/github-script@v7
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const fs = require('fs');
-            const analysisResult = fs.readFileSync('analysis_output.txt', 'utf8').trim();
-            
-            if (analysisResult && !analysisResult.includes('❌')) {
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: analysisResult
-              });
+            const output = `${{ steps.analysis.outputs.stdout }}`;
+            if (output && !output.includes('FILE_NOT_FOUND')) {
+              try {
+                await github.rest.issues.createComment({
+                  issue_number: context.issue.number,
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  body: output
+                });
+              } catch (err) {
+                console.log('コメント投稿エラー: ' + err);
+              }
             }
