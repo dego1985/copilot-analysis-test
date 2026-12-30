@@ -17,110 +17,82 @@ jobs:
         with:
           python-version: '3.11'
       
-      - name: 分析スクリプトを実行
-        id: analyze
+      - name: 分析を実行
         run: |
-          python3 << 'PYTHON'
+          python3 > analysis_output.txt << 'PYTHON'
           import re
-          import os
+          import json
           
-          # キーワード検出
-          issue_body = """${{ github.event.issue.body }}"""
-          
-          # 分析対象ファイルを決定
-          if 'test_data' in issue_body or '分析' in issue_body:
-              files_to_analyze = ['test_data.txt']
-          else:
-              files_to_analyze = []
-          
-          if not files_to_analyze:
-              print("❌ 分析対象ファイルが見つかりませんでした")
+          # ファイルを読込
+          try:
+              with open('test_data.txt', 'r', encoding='utf-8') as f:
+                  content = f.read()
+          except FileNotFoundError:
+              print("❌ ファイルが見つかりませんでした")
               exit(1)
           
-          results = []
+          # 売上データを抽出
+          sales_data = {}
+          for line in content.split('\n'):
+              match = re.search(r'(\d月):\s*([\d,]+)円', line)
+              if match:
+                  month = match.group(1)
+                  amount = int(match.group(2).replace(',', ''))
+                  sales_data[month] = amount
           
-          for filepath in files_to_analyze:
-              if not os.path.exists(filepath):
-                  results.append(f"❌ ファイルが見つかりません: {filepath}")
-                  continue
-              
-              with open(filepath, 'r', encoding='utf-8') as f:
-                  content = f.read()
-              
-              # 売上データを抽出
-              sales_data = {}
-              for line in content.split('\n'):
-                  match = re.search(r'(\d月):\s*([\d,]+)円', line)
-                  if match:
-                      month = match.group(1)
-                      amount = int(match.group(2).replace(',', ''))
-                      sales_data[month] = amount
-              
-              if sales_data:
-                  amounts = list(sales_data.values())
-                  average = sum(amounts) / len(amounts)
-                  max_month = max(sales_data, key=sales_data.get)
-                  min_month = min(sales_data, key=sales_data.get)
-                  
-                  # 成長率計算
-                  growth_data = []
-                  prev_amount = None
-                  for month, amount in sales_data.items():
-                      if prev_amount:
-                          growth = ((amount - prev_amount) / prev_amount) * 100
-                          growth_data.append((month, growth))
-                      prev_amount = amount
-                  
-                  # コメント本文
-                  comment = f"""## 📊 分析結果
-
-### ✅ 月別売上一覧
-| 月 | 売上 |
-|---|---|
-"""
-                  
-                  for month, amount in sales_data.items():
-                      comment += f"| {month} | ¥{amount:,} |\n"
-                  
-                  comment += f"""
-### 📈 統計情報
-- **平均売上**: ¥{average:,.0f}
-- **最高月**: {max_month} (¥{sales_data[max_month]:,})
-- **最低月**: {min_month} (¥{sales_data[min_month]:,})
-- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}
-
-### 📊 成長傾向
-"""
-                  
-                  for month, growth in growth_data:
-                      trend = "📈 上昇" if growth > 0 else "📉 下落"
-                      comment += f"- {month}: {growth:+.1f}% {trend}\n"
-                  
-                  comment += """
----
-⚡ *GitHub Actions による自動分析*
-*実行時刻: ${{ github.event.issue.created_at }}*
-"""
-                  
-                  results.append(comment)
+          if not sales_data:
+              print("❌ データが見つかりませんでした")
+              exit(1)
           
-          # 結果を出力
-          if results:
-              print("ANALYSIS_RESULT<<EOF")
-              print(results[0])
-              print("EOF")
+          amounts = list(sales_data.values())
+          average = sum(amounts) / len(amounts)
+          max_month = max(sales_data, key=sales_data.get)
+          min_month = min(sales_data, key=sales_data.get)
+          
+          # 成長率計算
+          growth_data = []
+          prev_amount = None
+          for month, amount in sales_data.items():
+              if prev_amount:
+                  growth = ((amount - prev_amount) / prev_amount) * 100
+                  growth_data.append((month, growth))
+              prev_amount = amount
+          
+          # 結果を整形
+          print("## 📊 分析結果")
+          print()
+          print("### ✅ 月別売上一覧")
+          print("| 月 | 売上 |")
+          print("|---|---|")
+          for month, amount in sales_data.items():
+              print(f"| {month} | ¥{amount:,} |")
+          
+          print()
+          print("### 📈 統計情報")
+          print(f"- **平均売上**: ¥{average:,.0f}")
+          print(f"- **最高月**: {max_month} (¥{sales_data[max_month]:,})")
+          print(f"- **最低月**: {min_month} (¥{sales_data[min_month]:,})")
+          print(f"- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}")
+          
+          print()
+          print("### 📊 成長傾向")
+          for month, growth in growth_data:
+              trend = "📈 上昇" if growth > 0 else "📉 下落"
+              print(f"- {month}: {growth:+.1f}% {trend}")
+          
+          print()
+          print("---")
+          print("⚡ *GitHub Actions による自動分析*")
           PYTHON
-        env:
-          ANALYSIS_RESULT: ${{ steps.analyze.outputs.result }}
       
       - name: コメントを投稿
         uses: actions/github-script@v6
         with:
           script: |
             const fs = require('fs');
-            const analysisResult = `${{ steps.analyze.outputs.result }}`.trim();
+            const analysisResult = fs.readFileSync('analysis_output.txt', 'utf8').trim();
             
-            if (analysisResult && analysisResult !== '❌') {
+            if (analysisResult && !analysisResult.includes('❌')) {
               github.rest.issues.createComment({
                 issue_number: context.issue.number,
                 owner: context.repo.owner,
