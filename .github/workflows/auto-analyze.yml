@@ -53,6 +53,7 @@ jobs:
           
           amounts = list(sales_data.values())
           average = sum(amounts) / len(amounts)
+          annual_forecast = average * 12
           max_month = max(sales_data, key=sales_data.get)
           min_month = min(sales_data, key=sales_data.get)
           
@@ -75,6 +76,7 @@ jobs:
           
           comment += "\n### 📈 統計情報\n"
           comment += f"- **平均売上**: ¥{average:,.0f}\n"
+          comment += f"- **年間売上予測**: ¥{annual_forecast:,.0f}\n"
           comment += f"- **最高月**: {max_month} (¥{sales_data[max_month]:,})\n"
           comment += f"- **最低月**: {min_month} (¥{sales_data[min_month]:,})\n"
           comment += f"- **差分**: ¥{sales_data[max_month] - sales_data[min_month]:,}\n"
